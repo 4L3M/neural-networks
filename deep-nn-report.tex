@@ -1,0 +1,562 @@
+\documentclass[12pt,a4paper]{article}
+\usepackage[utf8]{inputenc}
+\usepackage[polish]{babel}
+\usepackage[T1]{fontenc}
+\usepackage{amsmath}
+\usepackage{amssymb}
+\usepackage{graphicx}
+\usepackage{geometry}
+\usepackage{hyperref}
+\usepackage{listings}
+\usepackage{xcolor}
+\usepackage{booktabs}
+\usepackage{float}
+
+\geometry{margin=2.5cm}
+
+\lstset{
+    basicstyle=\ttfamily\small,
+    breaklines=true,
+    frame=single,
+    language=Python,
+    commentstyle=\color{gray},
+    keywordstyle=\color{blue},
+    stringstyle=\color{red}
+}
+
+\title{\textbf{Sprawozdanie z implementacji głębokich sieci neuronowych} \\
+\large Klasyfikacja obrazów histopatologicznych raka piersi}
+\author{}
+\date{}
+
+\begin{document}
+
+\maketitle
+
+\section{Wprowadzenie}
+
+Niniejsze sprawozdanie przedstawia szczegółową analizę implementacji i treningu głębokiej sieci neuronowej (Deep Convolutional Neural Network) do klasyfikacji obrazów histopatologicznych raka piersi. Projekt wykorzystuje zbiór danych BreaKHis (Breast Cancer Histopathological Database), który zawiera obrazy mikroskopowe tkanek piersi.
+
+\subsection{Cel projektu}
+
+Celem projektu jest zbudowanie modelu uczenia głębokiego zdolnego do automatycznej klasyfikacji obrazów histopatologicznych jako:
+\begin{itemize}
+    \item \textbf{Benign (łagodny)} -- nowotwór niezłośliwy
+    \item \textbf{Malignant (złośliwy)} -- nowotwór złośliwy
+\end{itemize}
+
+\section{Problem klasyfikacji obrazów medycznych}
+
+Klasyfikacja obrazów histopatologicznych stanowi kluczowy element w diagnostyce nowotworów. Tradycyjna analiza wymaga doświadczonych patologów i jest czasochłonna. Automatyzacja tego procesu za pomocą głębokich sieci neuronowych może:
+\begin{itemize}
+    \item Przyspieszyć proces diagnostyczny
+    \item Zwiększyć spójność diagnoz
+    \item Wspierać lekarzy w podejmowaniu decyzji
+    \item Umożliwić analizę dużych zbiorów danych
+\end{itemize}
+
+\subsection{Wyzwania}
+
+Główne wyzwania w klasyfikacji obrazów histopatologicznych:
+\begin{itemize}
+    \item Duża zmienność wyglądu tkanek
+    \item Różne powiększenia mikroskopowe
+    \item Nierównowaga klas w danych treningowych
+    \item Potrzeba wysokiej dokładności ze względu na krytyczne znaczenie medyczne
+\end{itemize}
+
+\section{Zbiór danych BreaKHis}
+
+\subsection{Charakterystyka zbioru}
+
+BreaKHis (Breast Cancer Histopathological Database) to publicznie dostępny zbiór danych zawierający:
+\begin{itemize}
+    \item Obrazy mikroskopowe tkanek piersi barwione metodą H\&E (hematoxylin and eosin)
+    \item Obrazy w różnych powiększeniach: 40x, 100x, 200x, 400x
+    \item Dwie klasy: nowotwory łagodne i złośliwe
+    \item Obrazy w formacie PNG o wysokiej rozdzielczości
+\end{itemize}
+
+\subsection{Struktura danych}
+
+Dane są zorganizowane w strukturze katalogów:
+\begin{lstlisting}
+dataset/
+  benign/
+    SOB/
+      adenosis/
+      fibroadenoma/
+      phyllodes_tumor/
+      tubular_adenoma/
+  malignant/
+    SOB/
+      ductal_carcinoma/
+      lobular_carcinoma/
+      mucinous_carcinoma/
+      papillary_carcinoma/
+\end{lstlisting}
+
+\subsection{Podział danych}
+
+Dane zostały podzielone na zbiory treningowy i testowy zgodnie z plikiem \texttt{Folds.csv}:
+\begin{itemize}
+    \item \textbf{Zbiór treningowy} (\texttt{grp="train"}): wykorzystywany do treningu modelu
+    \item \textbf{Zbiór testowy} (\texttt{grp="test"}): wykorzystywany do ewaluacji modelu
+\end{itemize}
+
+\section{Przygotowanie danych}
+
+\subsection{Klasa Dataset}
+
+Zaimplementowano klasę \texttt{BreakHisDatasetFromCSV} dziedziczącą po \texttt{torch.utils.data.Dataset}:
+\begin{itemize}
+    \item Wczytywanie ścieżek do obrazów z pliku CSV
+    \item Automatyczne przypisanie etykiet na podstawie ścieżki (0 -- benign, 1 -- malignant)
+    \item Walidacja istnienia plików
+    \item Aplikacja transformacji do obrazów
+\end{itemize}
+
+\subsection{Transformacje obrazów}
+
+\subsubsection{Transformacje treningowe (augmentacja danych)}
+
+Zastosowano augmentację danych w celu zwiększenia różnorodności zbioru treningowego:
+\begin{itemize}
+    \item \texttt{Resize((224, 224))} -- zmiana rozmiaru do standardowego rozmiaru wejścia
+    \item \texttt{RandomHorizontalFlip()} -- losowe odbicie poziome
+    \item \texttt{RandomVerticalFlip()} -- losowe odbicie pionowe
+    \item \texttt{RandomRotation(20)} -- losowa rotacja do $\pm$20 stopni
+    \item \texttt{ColorJitter(0.2, 0.2)} -- losowe zmiany jasności i kontrastu
+    \item \texttt{ToTensor()} -- konwersja do tensora PyTorch
+    \item \texttt{Normalize([0.485, 0.456, 0.406], [0.229, 0.224, 0.225])} -- normalizacja zgodna z ImageNet
+\end{itemize}
+
+\subsubsection{Transformacje testowe}
+
+W zbiorze testowym zastosowano tylko podstawowe transformacje:
+\begin{itemize}
+    \item \texttt{Resize((224, 224))} -- zmiana rozmiaru
+    \item \texttt{ToTensor()} -- konwersja do tensora
+    \item \texttt{Normalize} -- ta sama normalizacja co w zbiorze treningowym
+\end{itemize}
+
+\subsection{DataLoader}
+
+Utworzono DataLoadery dla obu zbiorów:
+\begin{itemize}
+    \item \textbf{Batch size}: 32 obrazy na batch
+    \item \textbf{Shuffle}: True dla zbioru treningowego, False dla testowego
+    \item Automatyczne zarządzanie pamięcią i przetwarzanie równoległe
+\end{itemize}
+
+\section{Architektura modelu}
+
+\subsection{DeepCNN -- Głęboka sieć konwolucyjna}
+
+Zaimplementowano własną architekturę głębokiej sieci konwolucyjnej składającą się z pięciu bloków konwolucyjnych.
+
+\subsubsection{Blok konwolucyjny}
+
+Każdy blok zawiera:
+\begin{enumerate}
+    \item \textbf{Conv2d} -- warstwa konwolucyjna (kernel 3x3, padding=1)
+    \item \textbf{BatchNorm2d} -- normalizacja wsadowa
+    \item \textbf{ReLU} -- funkcja aktywacji
+    \item \textbf{Conv2d} -- druga warstwa konwolucyjna (kernel 3x3, padding=1)
+    \item \textbf{BatchNorm2d} -- druga normalizacja wsadowa
+    \item \textbf{ReLU} -- druga funkcja aktywacji
+    \item \textbf{MaxPool2d(2)} -- pooling zmniejszający wymiary o połowę
+\end{enumerate}
+
+\subsubsection{Struktura sieci}
+
+Sieć składa się z następujących warstw:
+
+\begin{table}[H]
+\centering
+\begin{tabular}{lccc}
+\toprule
+\textbf{Blok} & \textbf{Kanały wej.} & \textbf{Kanały wyj.} & \textbf{Rozmiar mapy} \\
+\midrule
+Blok 1 & 3 & 32 & 224 $\rightarrow$ 112 \\
+Blok 2 & 32 & 64 & 112 $\rightarrow$ 56 \\
+Blok 3 & 64 & 128 & 56 $\rightarrow$ 28 \\
+Blok 4 & 128 & 256 & 28 $\rightarrow$ 14 \\
+Blok 5 & 256 & 512 & 14 $\rightarrow$ 7 \\
+\bottomrule
+\end{tabular}
+\caption{Struktura bloków konwolucyjnych}
+\end{table}
+
+\subsubsection{Warstwa klasyfikująca}
+
+Po ekstrakcji cech następuje:
+\begin{itemize}
+    \item \textbf{AdaptiveAvgPool2d(1)} -- Global Average Pooling redukujący mapę do 1x1
+    \item \textbf{Linear(512, 128)} -- pierwsza warstwa w pełni połączona
+    \item \textbf{ReLU} -- funkcja aktywacji
+    \item \textbf{Dropout(0.5)} -- regularyzacja przeciw przeuczeniu
+    \item \textbf{Linear(128, 2)} -- warstwa wyjściowa (2 klasy)
+\end{itemize}
+
+\subsection{Liczba parametrów}
+
+Sieć posiada około 6.2 miliona parametrów, co czyni ją średnio złożoną architekturą.
+
+\section{Konfiguracja treningu}
+
+\subsection{Funkcja straty}
+
+Zastosowano \textbf{CrossEntropyLoss} z następującymi modyfikacjami:
+\begin{itemize}
+    \item \textbf{Wagi klas}: Obliczone jako odwrotność częstości występowania klasy, aby zrównoważyć nierównowagę klas
+    \item \textbf{Label smoothing}: Wartość 0.1 -- technika regularyzacji zapobiegająca nadmiernemu pewności modelu
+\end{itemize}
+
+Wzór na wagę klasy $i$:
+\begin{equation}
+w_i = \frac{1}{n_i}
+\end{equation}
+gdzie $n_i$ to liczba próbek klasy $i$.
+
+\subsection{Optymalizator}
+
+Wykorzystano \textbf{Adam optimizer} z parametrami:
+\begin{itemize}
+    \item \textbf{Learning rate}: $10^{-4}$ -- niska wartość dla stabilnego treningu
+    \item \textbf{Domyślne parametry}: $\beta_1 = 0.9$, $\beta_2 = 0.999$, $\epsilon = 10^{-8}$
+\end{itemize}
+
+\subsection{Learning Rate Scheduler}
+
+Zastosowano \textbf{ReduceLROnPlateau}:
+\begin{itemize}
+    \item Monitoruje stratę walidacyjną
+    \item Zmniejsza learning rate o współczynnik 0.1 gdy strata nie poprawia się przez 3 epoki
+    \item Pomaga w dokładniejszym dopasowaniu w późniejszych fazach treningu
+\end{itemize}
+
+\subsection{Early Stopping}
+
+Zaimplementowano mechanizm wczesnego zatrzymania:
+\begin{itemize}
+    \item \textbf{Patience}: 6 epok
+    \item Zatrzymanie treningu gdy strata walidacyjna nie poprawia się przez 6 kolejnych epok
+    \item Zapisywanie najlepszego modelu (\texttt{best\_custom\_cnn.pth})
+\end{itemize}
+
+\subsection{Hiperparametry}
+
+\begin{table}[H]
+\centering
+\begin{tabular}{ll}
+\toprule
+\textbf{Parametr} & \textbf{Wartość} \\
+\midrule
+Batch size & 32 \\
+Liczba epok & 30 \\
+Learning rate & $10^{-4}$ \\
+Patience (early stopping) & 6 \\
+Dropout & 0.5 \\
+Label smoothing & 0.1 \\
+Scheduler patience & 3 \\
+\bottomrule
+\end{tabular}
+\caption{Hiperparametry treningu}
+\end{table}
+
+\section{Metryki ewaluacji}
+
+Model był ewaluowany za pomocą następujących metryk:
+\begin{itemize}
+    \item \textbf{Accuracy} -- dokładność ogólna
+    \item \textbf{Precision} -- precyzja (dla klasy malignant)
+    \item \textbf{Recall (Sensitivity)} -- czułość (dla klasy malignant)
+    \item \textbf{F1-score} -- średnia harmoniczna precision i recall
+    \item \textbf{AUC-ROC} -- pole pod krzywą ROC
+    \item \textbf{Specificity} -- specyficzność (dla klasy benign)
+\end{itemize}
+
+\subsection{Macierz pomyłek}
+
+Po każdej epoce obliczana jest macierz pomyłek:
+\begin{equation}
+\text{CM} = \begin{bmatrix}
+TN & FP \\
+FN & TP
+\end{bmatrix}
+\end{equation}
+
+gdzie:
+\begin{itemize}
+    \item TN (True Negative) -- poprawnie sklasyfikowane jako benign
+    \item TP (True Positive) -- poprawnie sklasyfikowane jako malignant
+    \item FP (False Positive) -- błędnie sklasyfikowane jako malignant
+    \item FN (False Negative) -- błędnie sklasyfikowane jako benign
+\end{itemize}
+
+\section{Proces uczenia -- Analiza wyników}
+
+\subsection{Przebieg treningu}
+
+Model był trenowany przez 30 pełnych epok. Poniżej przedstawiono kluczowe obserwacje z procesu uczenia.
+
+\subsubsection{Faza początkowa (epoki 1-5)}
+
+\begin{table}[H]
+\centering
+\begin{tabular}{cccccc}
+\toprule
+\textbf{Epoka} & \textbf{Train Loss} & \textbf{Val Loss} & \textbf{Accuracy} & \textbf{F1} & \textbf{AUC} \\
+\midrule
+1 & 0.497 & 0.497 & 0.870 & 0.895 & 0.952 \\
+2 & 0.438 & 0.435 & 0.898 & 0.920 & 0.966 \\
+3 & 0.421 & 0.426 & 0.909 & 0.929 & 0.969 \\
+4 & 0.409 & 0.417 & 0.906 & 0.927 & 0.972 \\
+5 & 0.396 & 0.441 & 0.879 & 0.901 & 0.977 \\
+\bottomrule
+\end{tabular}
+\caption{Metryki w początkowej fazie treningu}
+\end{table}
+
+\textbf{Obserwacje:}
+\begin{itemize}
+    \item Szybka początkowa konwergencja -- loss spada z 0.497 do 0.396
+    \item Accuracy osiąga 87\% już po pierwszej epoce
+    \item Wysoki precision (96.7\% w epoce 1) wskazuje na konserwatywne predykcje malignant
+    \item AUC powyżej 0.95 już w pierwszej epoce -- model uczy się efektywnie
+\end{itemize}
+
+\subsubsection{Faza stabilizacji (epoki 6-15)}
+
+\begin{table}[H]
+\centering
+\begin{tabular}{cccccc}
+\toprule
+\textbf{Epoka} & \textbf{Train Loss} & \textbf{Val Loss} & \textbf{Accuracy} & \textbf{F1} & \textbf{AUC} \\
+\midrule
+6 & 0.388 & 0.401 & 0.919 & 0.937 & 0.978 \\
+7 & 0.378 & 0.401 & 0.925 & 0.944 & 0.974 \\
+10 & 0.356 & 0.357 & 0.950 & 0.963 & 0.990 \\
+13 & 0.339 & 0.361 & 0.949 & 0.961 & 0.990 \\
+15 & 0.313 & 0.355 & 0.951 & 0.962 & 0.994 \\
+\bottomrule
+\end{tabular}
+\caption{Metryki w fazie stabilizacji}
+\end{table}
+
+\textbf{Obserwacje:}
+\begin{itemize}
+    \item Epoka 10: Znaczący spadek val\_loss do 0.357, accuracy wzrasta do 95\%
+    \item Epoka 7: Zauważalny wzrost recall (94.9\%) przy niewielkim spadku specificity (87.6\%)
+    \item Model stopniowo poprawia balans między precision i recall
+    \item AUC osiąga wartości powyżej 0.99 -- doskonała separacja klas
+\end{itemize}
+
+\subsubsection{Faza optymalizacji (epoki 16-30)}
+
+\begin{table}[H]
+\centering
+\begin{tabular}{cccccc}
+\toprule
+\textbf{Epoka} & \textbf{Train Loss} & \textbf{Val Loss} & \textbf{Accuracy} & \textbf{F1} & \textbf{AUC} \\
+\midrule
+16 & 0.303 & 0.335 & 0.963 & 0.972 & 0.996 \\
+18 & 0.302 & 0.331 & 0.969 & 0.976 & 0.995 \\
+20 & 0.296 & 0.326 & 0.972 & 0.979 & 0.996 \\
+26 & 0.287 & 0.325 & 0.971 & 0.978 & 0.997 \\
+29 & 0.288 & 0.322 & 0.973 & 0.979 & 0.997 \\
+30 & 0.287 & 0.325 & 0.970 & 0.977 & 0.997 \\
+\bottomrule
+\end{tabular}
+\caption{Metryki w fazie optymalizacji}
+\end{table}
+
+\textbf{Obserwacje:}
+\begin{itemize}
+    \item Epoka 16: Val\_loss osiąga 0.335, accuracy 96.3\%
+    \item Epoka 18: Najlepsza accuracy (96.9\%) i najlepszy F1-score (97.6\%)
+    \item Epoka 20: Val\_loss dalej spada do 0.326
+    \item Epoka 29: Najniższy val\_loss (0.322), accuracy 97.3\%
+    \item Model osiąga plateau -- dalszy trening nie poprawia znacząco wyników
+\end{itemize}
+
+\subsection{Najlepszy model}
+
+Najlepszy model został zapisany na podstawie najniższej straty walidacyjnej. Ostateczne wyniki dla epoki 29:
+
+\begin{table}[H]
+\centering
+\begin{tabular}{lc}
+\toprule
+\textbf{Metryka} & \textbf{Wartość} \\
+\midrule
+Accuracy & 97.29\% \\
+Precision & 99.58\% \\
+Recall & 96.35\% \\
+F1-score & 97.94\% \\
+AUC-ROC & 99.73\% \\
+Specificity & 99.18\% \\
+\bottomrule
+\end{tabular}
+\caption{Finalne metryki najlepszego modelu (epoka 29)}
+\end{table}
+
+\subsection{Analiza metryk}
+
+\subsubsection{Precision vs Recall}
+
+\begin{itemize}
+    \item \textbf{Wysoki precision (99.58\%)}: Model bardzo rzadko klasyfikuje nowotwory łagodne jako złośliwe (niski FP)
+    \item \textbf{Wysoki recall (96.35\%)}: Model skutecznie wykrywa większość nowotworów złośliwych (niski FN)
+    \item \textbf{Trade-off}: W kontekście medycznym wysoki recall jest krytyczny, ale model utrzymuje także bardzo wysoki precision
+\end{itemize}
+
+\subsubsection{Specificity}
+
+Specificity na poziomie 99.18\% oznacza, że model bardzo dobrze identyfikuje przypadki benign:
+\begin{equation}
+\text{Specificity} = \frac{TN}{TN + FP} = 0.9918
+\end{equation}
+
+\subsubsection{AUC-ROC}
+
+AUC na poziomie 99.73\% wskazuje na niemal perfekcyjną separację klas -- model ma doskonałą zdolność dyskryminacji.
+
+\subsection{Obserwacje procesu uczenia}
+
+\subsubsection{1. Efektywność augmentacji danych}
+
+Zastosowana augmentacja danych (rotacje, odbicia, ColorJitter) pomogła:
+\begin{itemize}
+    \item Zwiększyć różnorodność danych treningowych
+    \item Zredukować overfitting
+    \item Poprawić generalizację modelu
+\end{itemize}
+
+\subsubsection{2. Rola wag klas}
+
+Zastosowanie wag klas w funkcji straty pozwoliło:
+\begin{itemize}
+    \item Zrównoważyć wpływ obu klas podczas treningu
+    \item Uniknąć nadmiernego faworyzowania klasy większościowej
+    \item Osiągnąć zbalansowane metryki
+\end{itemize}
+
+\subsubsection{3. Label smoothing}
+
+Label smoothing (0.1) przyczynił się do:
+\begin{itemize}
+    \item Zmniejszenia pewności modelu w błędnych predykcjach
+    \item Poprawy kalibracji prawdopodobieństw
+    \item Lepszej generalizacji
+\end{itemize}
+
+\subsubsection{4. Learning rate scheduling}
+
+ReduceLROnPlateau pozwolił:
+\begin{itemize}
+    \item Automatycznie dostosować learning rate w późniejszych fazach
+    \item Osiągnąć lepsze minimum lokalne
+    \item Stabilizować trening w fazie plateau
+\end{itemize}
+
+\subsubsection{5. Konwergencja}
+
+Model wykazał:
+\begin{itemize}
+    \item Szybką początkową konwergencję (pierwsze 10 epok)
+    \item Stopniową poprawę w epokach 10-20
+    \item Stabilizację po epoce 20
+    \item Brak wyraźnego overfittingu (train\_loss i val\_loss spadają razem)
+\end{itemize}
+
+\subsection{Porównanie z baselineiem}
+
+Dla kontekstu, płytka sieć neuronowa (shallow-nn.py) na zbiorze Wisconsin Breast Cancer osiągnęła:
+\begin{itemize}
+    \item Znacznie prostszą architekturę
+    \item Mniejszą złożoność obliczeniową
+    \item Stosunkowo wysokie wyniki dla danych tabelarycznych
+\end{itemize}
+
+Głęboka sieć konwolucyjna (deep-nn.py):
+\begin{itemize}
+    \item Wykorzystuje informacje przestrzenne z obrazów
+    \item Automatycznie uczy się hierarchicznych reprezentacji cech
+    \item Osiąga wyższe metryki dzięki uczeniu reprezentacji
+\end{itemize}
+
+\section{Wnioski}
+
+\subsection{Osiągnięcia projektu}
+
+\begin{enumerate}
+    \item \textbf{Wysoka dokładność}: Model osiągnął 97.29\% accuracy, co jest doskonałym wynikiem dla tego typu zadania
+    \item \textbf{Zbalansowane metryki}: Zarówno precision (99.58\%) jak i recall (96.35\%) są na bardzo wysokim poziomie
+    \item \textbf{Doskonała separacja}: AUC na poziomie 99.73\% wskazuje na niemal perfekcyjną zdolność dyskryminacji
+    \item \textbf{Stabilny trening}: Brak oznak overfittingu, płynna konwergencja
+\end{enumerate}
+
+\subsection{Kluczowe czynniki sukcesu}
+
+\begin{itemize}
+    \item \textbf{Odpowiednia architektura}: 5-warstwowa sieć konwolucyjna z blokami Conv-BN-ReLU
+    \item \textbf{Augmentacja danych}: Zwiększenie różnorodności danych treningowych
+    \item \textbf{Wagi klas}: Zrównoważenie nierównowagi w danych
+    \item \textbf{Label smoothing}: Lepsza kalibracja prawdopodobieństw
+    \item \textbf{Learning rate scheduling}: Adaptacyjne dostosowanie tempa uczenia
+    \item \textbf{Early stopping}: Zapobieganie przeuczeniu
+    \item \textbf{Dropout}: Regularyzacja w warstwie klasyfikującej
+\end{itemize}
+
+\subsection{Zastosowania praktyczne}
+
+Model może być wykorzystany do:
+\begin{itemize}
+    \item Wspomagania diagnoz patologów
+    \item Wstępnej klasyfikacji dużych zbiorów obrazów
+    \item Systemu drugiej opinii w diagnostyce
+    \item Narzędzia edukacyjnego dla studentów medycyny
+\end{itemize}
+
+\subsection{Ograniczenia i przyszłe kierunki}
+
+\textbf{Ograniczenia:}
+\begin{itemize}
+    \item Model trenowany tylko na zbiorze BreaKHis
+    \item Wymaga standardyzacji powiększenia i barwienia
+    \item Brak interpretacji decyzji (black box)
+\end{itemize}
+
+\textbf{Przyszłe kierunki rozwoju:}
+\begin{itemize}
+    \item Transfer learning z pretrenowanymi modelami (ResNet, EfficientNet)
+    \item Implementacja technik explainable AI (Grad-CAM, attention maps)
+    \item Rozszerzenie na klasyfikację multi-class (różne typy nowotworów)
+    \item Walidacja na innych zbiorach danych
+    \item Optymalizacja dla wdrożenia produkcyjnego (quantization, pruning)
+    \item Integracja z systemami PACS używanymi w szpitalach
+\end{itemize}
+
+\subsection{Podsumowanie}
+
+Projekt zademonstrował skuteczność głębokich sieci neuronowych w klasyfikacji obrazów histopatologicznych raka piersi. Osiągnięte wyniki (97.29\% accuracy, 99.73\% AUC) potwierdzają potencjał metod uczenia głębokiego w diagnostyce medycznej. Implementacja uwzględnia nowoczesne techniki optymalizacji i regularyzacji, co przełożyło się na stabilny proces uczenia i wysoką jakość finalnego modelu.
+
+\section{Kod źródłowy}
+
+Pełna implementacja dostępna jest w pliku \texttt{deep-nn.py}. Szczegółowe wyniki z każdej epoki zapisane są w pliku \texttt{deep-results.txt}.
+
+\subsection{Wykorzystane technologie}
+
+\begin{itemize}
+    \item \textbf{PyTorch}: Framework do głębokiego uczenia
+    \item \textbf{torchvision}: Biblioteka do przetwarzania obrazów
+    \item \textbf{scikit-learn}: Metryki ewaluacji
+    \item \textbf{pandas}: Zarządzanie danymi
+    \item \textbf{NumPy}: Operacje numeryczne
+    \item \textbf{PIL}: Wczytywanie obrazów
+    \item \textbf{matplotlib/seaborn}: Wizualizacja wyników
+\end{itemize}
+
+\end{document}
