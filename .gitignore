@@ -1,1 +1,12 @@
 dataset/
+.venv/
+__pycache__/
+*.pt
+*.pth
+*.h5
+*.ckpt
+*.npy
+*.npz
+data/
+results/
+models/
