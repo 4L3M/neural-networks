@@ -1,0 +1,21 @@
+# Core
+numpy
+pandas
+
+# Image processing
+Pillow
+
+# PyTorch
+torch
+torchvision
+
+# Machine learning & evaluation
+scikit-learn
+
+# Visualization
+matplotlib
+seaborn
+
+# Utilities
+tqdm
+kagglehub
