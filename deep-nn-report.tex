@@ -1,0 +1,98 @@
+\documentclass[12pt,a4paper]{article}
+\usepackage[utf8]{inputenc}
+\usepackage[polish]{babel}
+\usepackage[T1]{fontenc}
+\usepackage{amsmath}
+\usepackage{amssymb}
+\usepackage{graphicx}
+\usepackage{geometry}
+\usepackage{hyperref}
+\usepackage{listings}
+\usepackage{xcolor}
+\usepackage{booktabs}
+\usepackage{float}
+
+\geometry{margin=2.5cm}
+
+\lstset{
+    basicstyle=\ttfamily\small,
+    breaklines=true,
+    frame=single,
+    language=Python,
+    commentstyle=\color{gray},
+    keywordstyle=\color{blue},
+    stringstyle=\color{red}
+}
+
+\title{\textbf{Sprawozdanie z implementacji głębokich sieci neuronowych} \\
+\large Klasyfikacja obrazów histopatologicznych raka piersi}
+\author{}
+\date{}
+
+\begin{document}
+
+\maketitle
+
+\section{Wprowadzenie}
+
+Niniejsze sprawozdanie przedstawia szczegółową analizę implementacji i treningu głębokiej sieci neuronowej (Deep Convolutional Neural Network) do klasyfikacji obrazów histopatologicznych raka piersi. Projekt wykorzystuje zbiór danych BreaKHis (Breast Cancer Histopathological Database), który zawiera obrazy mikroskopowe tkanek piersi. Celem jest zbudowanie modelu uczenia głębokiego zdolnego do automatycznej klasyfikacji obrazów jako nowotwory łagodne (benign) lub złośliwe (malignant).
+
+\section{Problem i motywacja}
+
+Klasyfikacja obrazów histopatologicznych stanowi kluczowy element w diagnostyce nowotworów. Tradycyjna analiza wymaga doświadczonych patologów i jest czasochłonna, co może opóźniać leczenie i wpływać na dostępność diagnostyki w obszarach o ograniczonych zasobach medycznych. Automatyzacja tego procesu za pomocą głębokich sieci neuronowych może przyspieszyć proces diagnostyczny, zwiększyć spójność diagnoz, wspierać lekarzy w podejmowaniu decyzji oraz umożliwić analizę dużych zbiorów danych.
+
+Główne wyzwania w klasyfikacji obrazów histopatologicznych to duża zmienność wyglądu tkanek między pacjentami, różne powiększenia mikroskopowe stosowane w praktyce klinicznej, nierównowaga klas w danych treningowych oraz potrzeba bardzo wysokiej dokładności ze względu na krytyczne znaczenie medyczne każdej diagnozy. Model musi być nie tylko dokładny, ale także charakteryzować się wysoką czułością (recall), aby nie pominąć przypadków złośliwych nowotworów.
+
+\section{Zbiór danych i przygotowanie}
+
+BreaKHis (Breast Cancer Histopathological Database) to publicznie dostępny zbiór danych zawierający obrazy mikroskopowe tkanek piersi barwione metodą H\&E (hematoxylin and eosin). Zbiór obejmuje obrazy w różnych powiększeniach (40x, 100x, 200x, 400x) w formacie PNG o wysokiej rozdzielczości, podzielone na dwie główne klasy: nowotwory łagodne i złośliwe. Dane są zorganizowane w strukturze katalogów według typu nowotworu, gdzie klasa łagodna zawiera podtypy takie jak adenosis, fibroadenoma, phyllodes\_tumor i tubular\_adenoma, natomiast klasa złośliwa obejmuje ductal\_carcinoma, lobular\_carcinoma, mucinous\_carcinoma i papillary\_carcinoma.
+
+Dane zostały podzielone na zbiory treningowy i testowy zgodnie z plikiem \texttt{Folds.csv}, gdzie każdy obraz jest oznaczony etykietą \texttt{grp="train"} lub \texttt{grp="test"}. Zaimplementowano klasę \texttt{BreakHisDatasetFromCSV} dziedziczącą po \texttt{torch.utils.data.Dataset}, która automatycznie przypisuje etykiety na podstawie ścieżki do pliku (0 dla benign, 1 dla malignant), waliduje istnienie plików i aplikuje odpowiednie transformacje.
+
+W celu zwiększenia różnorodności danych treningowych zastosowano augmentację obejmującą zmianę rozmiaru obrazów do standardowego wymiaru 224$\times$224 pikseli, losowe odbicia poziome i pionowe, losową rotację do $\pm$20 stopni oraz losowe zmiany jasności i kontrastu (ColorJitter z parametrem 0.2). Wszystkie obrazy zostały następnie przekonwertowane do tensorów PyTorch i znormalizowane zgodnie ze standardem ImageNet (średnia [0.485, 0.456, 0.406], odchylenie standardowe [0.229, 0.224, 0.225]). W zbiorze testowym zastosowano tylko podstawowe transformacje bez augmentacji, aby zapewnić rzetelną ocenę modelu. DataLoadery zostały skonfigurowane z rozmiarem batcha równym 32, z shufflowaniem dla zbioru treningowego.
+
+\section{Architektura modelu}
+
+Zaimplementowano własną architekturę głębokiej sieci konwolucyjnej nazwaną DeepCNN, składającą się z pięciu bloków konwolucyjnych. Każdy blok zawiera dwie warstwy konwolucyjne (kernel 3$\times$3, padding=1) przeplatane normalizacją wsadową (Batch Normalization) i funkcjami aktywacji ReLU, zakończone warstwą MaxPooling zmniejszającą wymiary przestrzenne o połowę. Taka struktura pozwala na stopniową ekstrakcję coraz bardziej abstrakcyjnych cech obrazu.
+
+Sieć przetwarza obraz wejściowy o wymiarach 224$\times$224$\times$3 poprzez kolejne bloki zwiększające liczbę kanałów: pierwszy blok przekształca 3 kanały RGB do 32 map cech (224$\rightarrow$112), drugi zwiększa do 64 kanałów (112$\rightarrow$56), trzeci do 128 kanałów (56$\rightarrow$28), czwarty do 256 kanałów (28$\rightarrow$14), a piąty do 512 kanałów (14$\rightarrow$7). Po ekstrakcji cech następuje Global Average Pooling (AdaptiveAvgPool2d), który redukuje każdą mapę cech do pojedynczej wartości, dając wektor 512-wymiarowy.
+
+Warstwa klasyfikująca składa się z warstwy w pełni połączonej (Linear) redukującej 512 wymiarów do 128, funkcji aktywacji ReLU, warstwy Dropout o współczynniku 0.5 zapobiegającej przeuczeniu, oraz finalnej warstwy liniowej produkującej 2 wyjścia odpowiadające klasom benign i malignant. Całkowita liczba parametrów sieci wynosi około 6.2 miliona, co czyni ją średnio złożoną architekturą, dobrze zbilansowaną między mocą obliczeniową a zdolnością do uczenia złożonych reprezentacji.
+
+\section{Konfiguracja i proces treningu}
+
+Model był trenowany przez maksymalnie 30 epok z wykorzystaniem funkcji straty CrossEntropyLoss z dwoma kluczowymi modyfikacjami. Po pierwsze, zastosowano wagi klas obliczone jako odwrotność częstości występowania każdej klasy ($w_i = 1/n_i$), co pozwoliło zrównoważyć wpływ obu klas podczas treningu i uniknąć nadmiernego faworyzowania klasy większościowej. Po drugie, wprowadzono label smoothing z wartością 0.1, co zmniejsza pewność modelu w błędnych predykcjach i poprawia kalibrację prawdopodobieństw, przyczyniając się do lepszej generalizacji.
+
+Jako optymalizator wybrano Adam z początkowym learning rate $10^{-4}$ oraz domyślnymi parametrami ($\beta_1 = 0.9$, $\beta_2 = 0.999$). Do adaptacyjnego dostosowywania tempa uczenia użyto schedulera ReduceLROnPlateau, który monitoruje stratę walidacyjną i zmniejsza learning rate o współczynnik 0.1 gdy strata nie poprawia się przez 3 kolejne epoki. Taki mechanizm pozwala na osiągnięcie lepszego minimum lokalnego w późniejszych fazach treningu.
+
+Zaimplementowano również early stopping z parametrem patience równym 6 epok, co oznacza zatrzymanie treningu gdy strata walidacyjna nie poprawia się przez 6 kolejnych epok. Model o najniższej stracie walidacyjnej był automatycznie zapisywany do pliku \texttt{best\_custom\_cnn.pth}. Dodatkowo, zastosowano regularyzację Dropout (0.5) w warstwie klasyfikującej oraz Batch Normalization w każdym bloku konwolucyjnym, co wspólnie zapobiegało przeuczeniu i stabilizowało proces treningu.
+
+Do ewaluacji modelu wykorzystano standardowe metryki klasyfikacji binarnej: accuracy (dokładność ogólna), precision (precyzja dla klasy malignant), recall/sensitivity (czułość), F1-score (średnia harmoniczna precision i recall), AUC-ROC (pole pod krzywą ROC) oraz specificity (specyficzność dla klasy benign, obliczona jako $TN/(TN+FP)$, gdzie TN to prawdziwie negatywne, a FP to fałszywie pozytywne przypadki z macierzy pomyłek).
+
+\section{Wyniki i analiza procesu uczenia}
+
+Model był trenowany przez pełne 30 epok, podczas których zaobserwowano charakterystyczne fazy uczenia. W fazie początkowej (epoki 1-5) nastąpiła szybka konwergencja -- strata treningowa spadła z 0.497 do 0.396, a accuracy osiągnęła już 87\% po pierwszej epoce. Szczególnie zauważalny był wysoki precision (96.7\% w pierwszej epoce), co wskazywało na konserwatywne predykcje klasy malignant przez model. AUC-ROC przekroczyło 0.95 już w pierwszej epoce, co potwierdza skuteczną inicjalizację i efektywne uczenie od samego początku. W kolejnych epokach model stopniowo poprawiał recall, utrzymując wysoki poziom precision.
+
+Faza stabilizacji (epoki 6-15) charakteryzowała się konsekwentną poprawą wszystkich metryk. W epoce 6 strata walidacyjna spadła do 0.401 przy accuracy 91.9\%, a w epoce 10 nastąpił znaczący przełom -- val\_loss obniżyła się do 0.357, podczas gdy accuracy wzrosła do 95\%. W epoce 7 zaobserwowano wyraźny wzrost recall do 94.9\% przy niewielkim spadku specificity do 87.6\%, co sugeruje, że model nauczył się lepiej identyfikować przypadki złośliwe, akceptując minimalny wzrost fałszywych alarmów. Pod koniec tej fazy (epoka 15) AUC osiągnęło wartości powyżej 0.99, co wskazuje na niemal perfekcyjną separację klas.
+
+W fazie optymalizacji (epoki 16-30) model osiągnął swoje najlepsze wyniki. Epoka 16 przyniosła val\_loss na poziomie 0.335 i accuracy 96.3\%, epoka 18 osiągnęła najwyższą dokładność 96.9\% z F1-score 97.6\%, a epoka 20 dalej poprawiła val\_loss do 0.326. Najniższa strata walidacyjna wystąpiła w epoce 29 (0.322) przy accuracy 97.29\%, precision 99.58\%, recall 96.35\%, F1-score 97.94\% i AUC 99.73\%. Model osiągnął plateau -- dalszy trening nie poprawiał znacząco wyników, co jest charakterystyczne dla dobrze wytrenowanej sieci.
+
+Finalny model wykazuje doskonały balans między precyzją a czułością, co jest kluczowe w kontekście medycznym. Precision na poziomie 99.58\% oznacza, że model bardzo rzadko klasyfikuje nowotwory łagodne jako złośliwe (niski współczynnik fałszywych alarmów), co minimalizuje niepotrzebny stres dla pacjentów i zbędne procedury medyczne. Jednocześnie recall 96.35\% gwarantuje wykrycie zdecydowanej większości przypadków złośliwych, co jest priorytetem w diagnostyce onkologicznej. Specificity na poziomie 99.18\% potwierdza zdolność modelu do prawidłowej identyfikacji przypadków benign. AUC-ROC wynoszące 99.73\% świadczy o niemal perfekcyjnej zdolności dyskryminacji między klasami we wszystkich możliwych progach decyzyjnych.
+
+\section{Wnioski i obserwacje}
+
+Projekt zademonstrował skuteczność głębokich sieci neuronowych w klasyfikacji obrazów histopatologicznych raka piersi, osiągając wyniki na poziomie 97.29\% accuracy i 99.73\% AUC-ROC, co potwierdza potencjał metod uczenia głębokiego w diagnostyce medycznej. Kluczowymi czynnikami sukcesu była odpowiednio zaprojektowana pięciowarstwowa architektura konwolucyjna z blokami Conv-BN-ReLU, bogata augmentacja danych zwiększająca różnorodność przykładów treningowych, oraz zaawansowane techniki treningu takie jak wagi klas kompensujące nierównowagę danych, label smoothing poprawiające kalibrację prawdopodobieństw, adaptacyjne learning rate scheduling oraz regularyzacja przez Dropout.
+
+Analiza procesu uczenia wykazała, że model uczy się w sposób stabilny i konsekwentny, bez oznak przeuczenia -- zarówno strata treningowa jak i walidacyjna spadały razem przez cały proces treningu. Zastosowana augmentacja danych (rotacje, odbicia, ColorJitter) skutecznie zwiększyła zdolność modelu do generalizacji, co jest kluczowe w zastosowaniach medycznych gdzie dane testowe mogą pochodzić z różnych źródeł. Wprowadzenie wag klas pozwoliło na zrównoważenie wpływu obu klas podczas treningu, unikając nadmiernego faworyzowania klasy większościowej i osiągając wysokie metryki zarówno dla przypadków benign jak i malignant.
+
+Model może być wykorzystany jako narzędzie wspomagające diagnozę patologów, system wstępnej klasyfikacji dużych zbiorów obrazów, czy też źródło drugiej opinii w procesie diagnostycznym. Szczególnie wartościowe jest zastosowanie w sytuacjach wymagających szybkiej triażu dużej liczby preparatów mikroskopowych lub w obszarach o ograniczonym dostępie do doświadczonych specjalistów. Wysoka wartość recall (96.35\%) minimalizuje ryzyko przeoczenia przypadków złośliwych, co jest priorytetem w onkologii, podczas gdy bardzo wysoki precision (99.58\%) ogranicza liczbę fałszywych alarmów niepotrzebnie niepokojących pacjentów.
+
+Projekt ma pewne ograniczenia, które należy uwzględnić przed wdrożeniem praktycznym. Model był trenowany wyłącznie na zbiorze BreaKHis, co może ograniczać jego generalizację na obrazy z innych źródeł, o różnych protokołach barwienia czy jakości. Wymaga również standaryzacji powiększenia i metod przygotowania preparatów. Jako model typu "black box", nie oferuje bezpośredniej interpretacji swoich decyzji, co może być wyzwaniem w środowisku klinicznym wymagającym wyjaśnialności.
+
+Przyszłe kierunki rozwoju obejmują zastosowanie transfer learning z pretrenowanymi modelami (ResNet, EfficientNet, Vision Transformers) dla potencjalnie lepszych wyników, implementację technik explainable AI takich jak Grad-CAM czy attention maps dla wizualizacji obszarów obrazu wpływających na decyzję modelu, rozszerzenie na klasyfikację wieloklasową różnych typów nowotworów, walidację krzyżową na innych zbiorach danych histopatologicznych dla potwierdzenia generalizacji, oraz optymalizację dla wdrożenia produkcyjnego poprzez quantization i pruning w celu redukcji wymagań obliczeniowych i pamięciowych.
+
+\section{Implementacja i wykorzystane technologie}
+
+Pełna implementacja dostępna jest w pliku \texttt{deep-nn.py}, a szczegółowe wyniki z każdej epoki zapisane są w pliku \texttt{deep-results.txt}. Projekt został zrealizowany z wykorzystaniem frameworka PyTorch do głębokiego uczenia, biblioteki torchvision do przetwarzania obrazów i transformacji, scikit-learn do obliczania metryk ewaluacji, pandas i NumPy do zarządzania danymi i operacji numerycznych, PIL do wczytywania obrazów oraz matplotlib i seaborn do wizualizacji wyników.
+
+\end{document}
